@@ -1,5 +1,6 @@
 IMAGE   ?= bpfscope:dev
 TOOLBOX ?= bpfscope-toolbox:dev
+TOOLS   ?= bpfscope-tools:dev
 NAME    ?= bpfscope
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 ARGS    ?=
@@ -16,11 +17,25 @@ BPF_FLAGS := --privileged --pid=host \
 	-v /sys/fs/bpf:/sys/fs/bpf \
 	-v /sys/kernel/tracing:/sys/kernel/tracing
 
-.PHONY: build toolbox run shell exec host-shell clean
+.PHONY: build tools toolbox vmlinux run shell exec host-shell clean
 
 ## build: compile the BPF object and the Go CLI inside Docker
 build:
 	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE) .
+
+## tools: build the image with just bpftool, bpftrace, ps
+tools:
+	docker build --target tools -t $(TOOLS) .
+
+## vmlinux: dump the Docker host kernel's BTF to bpf/vmlinux/<arch>/vmlinux.h
+# Run once per architecture (or to pick up types from a newer kernel), then commit.
+vmlinux: tools
+	@set -e; \
+	arch=$$(docker run --rm $(TOOLS) uname -m | sed -e 's/aarch64/arm64/' -e 's/x86_64/x86/'); \
+	mkdir -p bpf/vmlinux/$$arch; \
+	docker run --rm $(TOOLS) bpftool btf dump file /sys/kernel/btf/vmlinux format c > bpf/vmlinux/$$arch/vmlinux.h.tmp; \
+	mv bpf/vmlinux/$$arch/vmlinux.h.tmp bpf/vmlinux/$$arch/vmlinux.h; \
+	echo "wrote bpf/vmlinux/$$arch/vmlinux.h"
 
 ## toolbox: build the image with the CLI plus bpftool, bpftrace, ps
 toolbox:
@@ -44,4 +59,4 @@ host-shell:
 		nsenter -t 1 -m -u -i -n -p -- sh
 
 clean:
-	-docker image rm $(IMAGE) $(TOOLBOX)
+	-docker image rm $(IMAGE) $(TOOLBOX) $(TOOLS)

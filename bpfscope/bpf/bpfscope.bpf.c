@@ -7,7 +7,10 @@
 // the resulting ELF object into Go, and the Go binary can (later) load it.
 // It is not loaded or attached by the CLI yet.
 
-#include <linux/bpf.h>
+// vmlinux.h holds every type in the kernel (dumped from its BTF), so we never
+// need the kernel's own headers. Combined with CO-RE, the program still loads
+// on kernels whose struct layouts differ from the one the header came from.
+#include "vmlinux.h"
 #include <bpf/bpf_helpers.h>
 
 SEC("tracepoint/syscalls/sys_enter_execve")

@@ -1,12 +1,11 @@
 # ---- build stage: clang compiles the BPF C code, Go builds the CLI ----
 FROM golang:1.27-trixie AS build
 
+# libbpf-dev provides <bpf/bpf_helpers.h> and friends; kernel types come from
+# the committed bpf/vmlinux.h (see `make vmlinux`).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends clang llvm libbpf-dev linux-libc-dev \
- && rm -rf /var/lib/apt/lists/* \
- # <linux/bpf.h> includes <asm/types.h>, which Debian keeps under an
- # arch-specific directory that clang's BPF target doesn't search.
- && ln -sf "/usr/include/$(uname -m)-linux-gnu/asm" /usr/include/asm
+ && apt-get install -y --no-install-recommends clang llvm libbpf-dev \
+ && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
 
@@ -18,11 +17,15 @@ ARG VERSION=dev
 RUN go generate ./... \
  && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/bpfscope .
 
-# ---- toolbox stage: the CLI plus tools for poking at the kernel (make shell) ----
-FROM debian:trixie-slim AS toolbox
+# ---- tools stage: bpftool, bpftrace, ps (no CLI, so `make vmlinux` can use it
+# before the BPF code compiles) ----
+FROM debian:trixie-slim AS tools
 RUN apt-get update \
  && apt-get install -y --no-install-recommends bpftool bpftrace procps less \
  && rm -rf /var/lib/apt/lists/*
+
+# ---- toolbox stage: tools plus the CLI (make shell) ----
+FROM tools AS toolbox
 COPY --from=build /out/bpfscope /usr/local/bin/bpfscope
 CMD ["bash"]
 

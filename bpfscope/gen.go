@@ -4,4 +4,7 @@ package main
 // (bpfscope_<arch>_bpfel.go) plus the embedded ELF object (bpfscope_<arch>_bpfel.o).
 // It runs inside the Docker build; the generated files are not committed.
 //
-//go:generate go tool bpf2go -tags linux -target amd64,arm64 bpfscope bpf/bpfscope.bpf.c -- -O2 -g -Wall
+// -target $GOARCH builds only for the architecture being compiled, because
+// bpf/vmlinux.h describes one architecture's kernel types (see bpf/vmlinux.h).
+//
+//go:generate go tool bpf2go -tags linux -target $GOARCH bpfscope bpf/bpfscope.bpf.c -- -O2 -g -Wall

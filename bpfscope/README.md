@@ -3,6 +3,23 @@
 A small Go CLI that shows how the parts of an eBPF-powered application fit
 together.
 
+## Kernel types: `vmlinux.h`
+
+The BPF C code gets kernel types (`struct task_struct`, `struct sock`, …) from
+`vmlinux.h`, a header dumped from the kernel's BTF rather than the kernel's own
+headers. With CO-RE (Compile Once, Run Everywhere), libbpf-style loaders such as
+ebpf-go fix up field offsets at load time. So the header doesn't need to match
+the kernel the program runs on, only its architecture.
+
+The headers live in `bpf/vmlinux/<arch>/vmlinux.h` and are committed. The
+wrapper `bpf/vmlinux.h` picks one, and `bpf2go` compiles only for the
+architecture being built. To (re)generate the header for the Docker host's
+architecture:
+
+```sh
+make vmlinux
+```
+
 ## Usage
 
 ```sh

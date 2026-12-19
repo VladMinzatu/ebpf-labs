@@ -4,13 +4,9 @@ A collection of bespoke, self-contained eBPF apps written in Go with
 [ebpf-go](https://github.com/cilium/ebpf). Each top-level directory is its own
 app, written as a tutorial plus demo; nothing is shared between them.
 
-Everything builds and runs in Docker: `cd <app> && make run`.
-
 | App                     | What it shows                                              |
 |-------------------------|------------------------------------------------------------|
 | [bpfscope](bpfscope/)   | How the components of an eBPF application work together    |
-
-
 
 ## How the builds work
 
@@ -25,7 +21,23 @@ Everything happens inside `docker build`, so the host needs only Docker:
 
 ## Running the applications
 
+Each app has the same `make` targets:
+
+| Target            | What it does                                                    |
+|-------------------|-----------------------------------------------------------------|
+| `make run`        | Build the app and run it (pass flags via `ARGS="..."`)          |
+| `make shell`      | Toolbox shell with the app plus `bpftool` and `bpftrace`        |
+| `make exec`       | Shell inside the running `make run` container                   |
+| `make host-shell` | Root shell in the Docker host (the Linux VM)                    |
+
 `make run` starts the container with `--privileged` (eBPF needs `CAP_BPF`,
 `CAP_PERFMON` and friends) and `--pid=host` (so later chapters can trace host
-processes). The BPF programs run in the kernel of the Docker host, which must be
-Linux with BTF available (`/sys/kernel/btf/vmlinux`).
+processes). It also bind-mounts the host's bpffs (`/sys/fs/bpf`) and tracefs
+(`/sys/kernel/tracing`), which a privileged container doesn't get by default.
+The BPF programs run in the kernel of the Docker host, which must be Linux with
+BTF available (`/sys/kernel/btf/vmlinux`).
+
+eBPF objects belong to the kernel, not to a container, so `make shell` (run with
+the same privileges and mounts) sees everything the app loads. Run `make run` in
+one terminal and inspect it from `make shell` in another. See an app's README
+for details.

@@ -1,21 +1,47 @@
 IMAGE   ?= bpfscope:dev
+TOOLBOX ?= bpfscope-toolbox:dev
+NAME    ?= bpfscope
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 ARGS    ?=
 
 # Allocate a TTY only when there is one (so `make run` also works from scripts/CI).
 TTY := $(shell [ -t 0 ] && echo -it)
 
-.PHONY: build run clean
+# Everything that touches eBPF runs with the same view of the kernel:
+#   --privileged            CAP_BPF/CAP_PERFMON/CAP_SYS_ADMIN, writable /sys
+#   --pid=host              see (and trace) processes outside the container
+#   /sys/fs/bpf             the host's bpffs, so pinned objects are shared
+#   /sys/kernel/tracing     tracefs, for tracepoints and trace_pipe
+BPF_FLAGS := --privileged --pid=host \
+	-v /sys/fs/bpf:/sys/fs/bpf \
+	-v /sys/kernel/tracing:/sys/kernel/tracing
+
+.PHONY: build toolbox run shell exec host-shell clean
 
 ## build: compile the BPF object and the Go CLI inside Docker
 build:
 	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE) .
 
-## run: run the CLI with the privileges eBPF needs (pass flags via ARGS="...")
-# --privileged grants CAP_BPF/CAP_PERFMON/CAP_SYS_ADMIN and a writable /sys;
-# --pid=host lets us see host processes once we start tracing them.
+## toolbox: build the image with the CLI plus bpftool, bpftrace, ps
+toolbox:
+	docker build --build-arg VERSION=$(VERSION) --target toolbox -t $(TOOLBOX) .
+
+## run: run the CLI (pass flags via ARGS="...")
 run: build
-	docker run --rm $(TTY) --privileged --pid=host $(IMAGE) $(ARGS)
+	docker run --rm $(TTY) --name $(NAME) $(BPF_FLAGS) $(IMAGE) $(ARGS)
+
+## shell: interactive shell with the CLI and BPF tools, same privileges as `run`
+shell: toolbox
+	docker run --rm -it --hostname bpfscope-toolbox $(BPF_FLAGS) $(TOOLBOX)
+
+## exec: open a shell inside the container started by `make run`
+exec:
+	docker exec -it $(NAME) bash
+
+## host-shell: root shell in the Docker host's namespaces (the Linux VM itself)
+host-shell:
+	docker run --rm -it --privileged --pid=host debian:trixie-slim \
+		nsenter -t 1 -m -u -i -n -p -- sh
 
 clean:
-	-docker image rm $(IMAGE)
+	-docker image rm $(IMAGE) $(TOOLBOX)

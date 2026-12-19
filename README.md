@@ -19,6 +19,24 @@ Everything happens inside `docker build`, so the host needs only Docker:
    `<app>_<arch>_bpfel.go` (typed Go wrappers that embed that object).
 4. `go build` produces one static binary with the BPF object embedded.
 
+
+## Kernel types: `vmlinux.h`
+
+The BPF C code gets kernel types (`struct task_struct`, `struct sock`, …) from
+`vmlinux.h`, a header dumped from the kernel's BTF rather than the kernel's own
+headers. With CO-RE (Compile Once, Run Everywhere), libbpf-style loaders such as
+ebpf-go fix up field offsets at load time. So the header doesn't need to match
+the kernel the program runs on, only its architecture.
+
+The headers live in `bpf/vmlinux/<arch>/vmlinux.h` and are committed. The
+wrapper `bpf/vmlinux.h` picks one, and `bpf2go` compiles only for the
+architecture being built. To (re)generate the header for the Docker host's
+architecture:
+
+```sh
+make vmlinux
+```
+
 ## Running the applications
 
 Each app has the same `make` targets:

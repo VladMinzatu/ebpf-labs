@@ -12,6 +12,10 @@ A collection of eBPF apps in Go. Each app is a tutorial plus a demo.
 
 ## Repo structure
 
+- The root `README.md` describes the patterns every app shares (build
+  pipeline, generated files, vmlinux.h, make targets). Each app's README covers
+  only what is specific to that app and links to the root for the rest.
+
 - One top-level directory per app. Nothing is shared between apps (no common
   Go module, Makefile include or Dockerfile). Duplication is intentional.
 - When adding an app, add a row to the apps table in the root `README.md`.
@@ -26,8 +30,11 @@ A collection of eBPF apps in Go. Each app is a tutorial plus a demo.
 - Go with [cilium/ebpf](https://github.com/cilium/ebpf) (ebpf-go).
 - `bpf2go` is pinned as a Go tool in each app's `go.mod` and run as
   `go tool bpf2go`.
-- Its generated `*_bpfel.go` and `*_bpfel.o` files are created during the
-  Docker build and are not committed.
+- Its generated `*_bpfel.go` and `*_bpfel.o` files are committed together (the
+  `.go` file embeds the `.o`), so readers can study them. Every app's
+  `Makefile` has a `generate` target that writes them; `make build` runs it
+  first. The Docker build compiles the committed files and never regenerates
+  them. After changing BPF C code, commit the regenerated files with it.
 
 ## Docker only
 
@@ -37,8 +44,8 @@ A collection of eBPF apps in Go. Each app is a tutorial plus a demo.
 - Keep code and docs host-agnostic: the Docker host is "a Linux kernel with
   BTF". Don't mention a specific VM or OS.
 - Each app's `Makefile` has the same targets: `build`, `run` (with
-  `ARGS="..."`), `shell` (toolbox with the app plus bpftool and bpftrace),
-  `exec`, `host-shell`, `vmlinux`, `clean`.
+  `ARGS="..."`), `generate`, `shell` (toolbox with the app plus bpftool,
+  bpftrace and strace), `exec`, `host-shell`, `vmlinux`, `clean`.
 - `run` and `shell` share the same flags: `--privileged --pid=host` plus bind
   mounts of `/sys/fs/bpf` and `/sys/kernel/tracing`. A privileged container
   doesn't get those two mounts by default.

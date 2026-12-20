@@ -11,6 +11,15 @@ make run                # build, then run with the privileges eBPF needs
 make run ARGS=-exec-count  # pass flags to the CLI
 ```
 
+## The generated files
+
+`bpf2go` turns `bpf/bpfscope.bpf.c` into `bpfscope_arm64_bpfel.o` (the ELF
+object) and `bpfscope_arm64_bpfel.go` (Go bindings that embed it). Here the
+bindings are `bpfscopeObjects`, holding the `CountExec` program and the
+`ExecCounts` map, and `loadBpfscopeObjects()`. See
+[the root README](../README.md#the-generated-files) for how these files are
+generated, embedded and used at run time.
+
 ## Inspecting the environment
 
 ```sh

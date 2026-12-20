@@ -1,6 +1,7 @@
 IMAGE   ?= bpfscope:dev
 TOOLBOX ?= bpfscope-toolbox:dev
 TOOLS   ?= bpfscope-tools:dev
+TOOLCHAIN ?= bpfscope-toolchain:dev
 NAME    ?= bpfscope
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 ARGS    ?=
@@ -17,10 +18,22 @@ BPF_FLAGS := --privileged --pid=host \
 	-v /sys/fs/bpf:/sys/fs/bpf \
 	-v /sys/kernel/tracing:/sys/kernel/tracing
 
-.PHONY: build tools toolbox vmlinux run shell exec host-shell clean
+.PHONY: build toolchain generate tools toolbox vmlinux run shell exec host-shell clean
 
-## build: compile the BPF object and the Go CLI inside Docker
-build:
+## toolchain: build the image with Go, clang and libbpf headers
+toolchain:
+	docker build --target toolchain -t $(TOOLCHAIN) .
+
+## generate: run bpf2go, writing bpfscope_<arch>_bpfel.{go,o} into this directory
+# The outputs are committed. Named volumes cache Go modules and build output
+# between runs; files are chowned back to you since the container runs as root.
+generate: toolchain
+	docker run --rm -v "$(CURDIR)":/src \
+		-v bpfscope-gomod:/go/pkg/mod -v bpfscope-gocache:/root/.cache/go-build \
+		$(TOOLCHAIN) sh -c 'go generate ./... && chown $(shell id -u):$(shell id -g) bpfscope_*_bpfel.*'
+
+## build: regenerate the BPF bindings, then build the CLI image
+build: generate
 	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE) .
 
 ## tools: build the image with just bpftool, bpftrace, strace, ps
@@ -59,4 +72,5 @@ host-shell:
 		nsenter -t 1 -m -u -i -n -p -- sh
 
 clean:
-	-docker image rm $(IMAGE) $(TOOLBOX) $(TOOLS)
+	-docker image rm $(IMAGE) $(TOOLBOX) $(TOOLS) $(TOOLCHAIN)
+	-docker volume rm bpfscope-gomod bpfscope-gocache

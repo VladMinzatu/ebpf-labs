@@ -128,3 +128,89 @@ How the pieces fit together:
 5. **Link** (`link.Tracepoint`): attaches the loaded program to the hook. When
    the CLI exits, its file descriptors close and the kernel detaches and frees
    everything.
+
+### Under the hood
+
+Everything the CLI does to the kernel goes through `bpf()` and
+`perf_event_open()` syscalls. To watch those calls, run the CLI under 
+`strace` in the toolbox:
+
+```sh
+make shell
+strace -f -e trace=bpf,perf_event_open bpfscope -exec-count 2>&1 >/dev/null | less -S
+```
+
+`-f` follows all threads (Go runs syscalls on several). `2>&1 >/dev/null` keeps
+strace's output and discards the table. Below is a real trace, trimmed to the
+fields that matter (`…` marks cuts), grouped into the phases of the CLI's life.
+Follow the file descriptors: each object the kernel creates comes back as an
+fd, and later calls refer to objects by those fds.
+
+**1. Feature probes.** Before loading anything, ebpf-go checks what this kernel
+supports by creating tiny throwaway objects and seeing whether the kernel
+accepts them. Most of the `BPF_BTF_LOAD` calls and the unnamed `BPF_PROG_LOAD`s
+in the trace are probes too. `EOPNOTSUPP` here just means BPF tokens (a way
+for unprivileged containers to use BPF) aren't set up.
+
+```
+bpf(BPF_TOKEN_CREATE, …) = -1 EOPNOTSUPP (Operation not supported)
+bpf(BPF_MAP_CREATE, {map_type=BPF_MAP_TYPE_ARRAY, …, map_name="feature_test", …}, 96) = 4
+bpf(BPF_BTF_LOAD, {btf="\237\353\1\0…", btf_size=41, …}, 40) = 4
+…
+```
+
+**2. Create the map.** The map's type information (BTF, parsed from the ELF
+object bpf2go embedded) is loaded first and arrives as fd 4. Then the map is
+created with a reference to it: `exec_counts` is fd 7. The key and value sizes
+match the C declaration, `char[TASK_COMM_LEN]` and `__u64`.
+
+```
+bpf(BPF_BTF_LOAD, {btf="\237\353\1\0…", btf_size=159, …}, 40) = 4
+bpf(BPF_MAP_CREATE, {map_type=BPF_MAP_TYPE_HASH, key_size=16, value_size=8,
+    max_entries=10240, map_name="exec_counts", btf_fd=4, …}, 96) = 7
+```
+
+**3. Load the program.** The bytecode (35 instructions) goes to the kernel,
+with its references to `exec_counts` already rewritten to fd 7. The verifier
+runs inside this one call, and if it rejects the program, this is the call
+that fails. The program is fd 8.
+
+```
+bpf(BPF_PROG_LOAD, {prog_type=BPF_PROG_TYPE_TRACEPOINT, insn_cnt=35,
+    license="GPL", prog_name="count_exec", prog_btf_fd=4, …}, …) = 8
+```
+
+**4. Attach.** Tracepoints are exposed through the perf subsystem, so attaching
+takes two steps. `perf_event_open` opens the `sched_process_exec` tracepoint
+(id 239, read from
+`/sys/kernel/tracing/events/sched/sched_process_exec/id`) as fd 9. Then
+`BPF_LINK_CREATE` ties program fd 8 to perf event fd 9, which creates link fd
+10. Closing fd 10 is what detaches the program. The `EBADF` attempt just
+before it is one last probe, checking whether this kernel supports links for
+perf events.
+
+```
+perf_event_open({type=PERF_TYPE_TRACEPOINT, config=239, …}, -1, 0, -1, PERF_FLAG_FD_CLOEXEC) = 9
+bpf(BPF_LINK_CREATE, {link_create={prog_fd=10, target_fd=0, attach_type=BPF_PERF_EVENT, …}}, 64) = -1 EBADF
+bpf(BPF_LINK_CREATE, {link_create={prog_fd=8, target_fd=9, attach_type=BPF_PERF_EVENT, …}}, 64) = 10
+```
+
+**5. Read the map, every second.** From here on, the program runs in the kernel
+without any syscalls. The only traffic is the CLI reading map fd 7. The kernel
+has no "dump everything" call here, so the iteration is one
+`BPF_MAP_GET_NEXT_KEY` (`key=NULL` means "first key") plus one
+`BPF_MAP_LOOKUP_ELEM` per entry, until `ENOENT` signals the end. If no execs have
+been counted yet, a tick is a single `GET_NEXT_KEY` returning `ENOENT`. With two
+command names in the map, a tick looks like this:
+
+```
+bpf(BPF_MAP_GET_NEXT_KEY, {map_fd=7, key=NULL, next_key=…}, 24) = 0
+bpf(BPF_MAP_LOOKUP_ELEM, {map_fd=7, key=…, value=…, flags=BPF_ANY}, 32) = 0
+bpf(BPF_MAP_GET_NEXT_KEY, {map_fd=7, key=…, next_key=…}, 24) = 0
+bpf(BPF_MAP_LOOKUP_ELEM, {map_fd=7, key=…, value=…, flags=BPF_ANY}, 32) = 0
+bpf(BPF_MAP_GET_NEXT_KEY, {map_fd=7, key=…, next_key=…}, 24) = -1 ENOENT (No such file or directory)
+```
+
+Other things in the raw output you can ignore: `strace: Process N attached`
+lines (new Go runtime threads) and `--- SIGURG ---` (the Go scheduler
+preempting goroutines).

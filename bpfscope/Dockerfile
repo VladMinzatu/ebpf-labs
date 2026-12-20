@@ -21,7 +21,7 @@ RUN go generate ./... \
 # before the BPF code compiles) ----
 FROM debian:trixie-slim AS tools
 RUN apt-get update \
- && apt-get install -y --no-install-recommends bpftool bpftrace procps less \
+ && apt-get install -y --no-install-recommends bpftool bpftrace strace procps less \
  && rm -rf /var/lib/apt/lists/*
 
 # ---- toolbox stage: tools plus the CLI (make shell) ----

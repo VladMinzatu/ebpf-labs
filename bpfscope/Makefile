@@ -23,7 +23,7 @@ BPF_FLAGS := --privileged --pid=host \
 build:
 	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE) .
 
-## tools: build the image with just bpftool, bpftrace, ps
+## tools: build the image with just bpftool, bpftrace, strace, ps
 tools:
 	docker build --target tools -t $(TOOLS) .
 

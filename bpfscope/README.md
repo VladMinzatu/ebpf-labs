@@ -6,10 +6,12 @@ together.
 ## Usage
 
 ```sh
-make build              # build the image
-make run                # build, then run with the privileges eBPF needs
-make run ARGS=-exec-count  # pass flags to the CLI
+make build                # build the image
+make run ARGS=exec-count  # count execs, print totals every second
+make run ARGS=ls          # list the BPF programs, maps and links in the kernel
 ```
+
+`make run` with no `ARGS` prints the list of commands.
 
 ## The generated files
 
@@ -54,13 +56,13 @@ root@bpfscope-toolbox:/# sysctl kernel.unprivileged_bpf_disabled
 kernel.unprivileged_bpf_disabled = 2
 ```
 
-## The `-exec-count` demo
+## The `exec-count` demo
 
 The application includes a BPF program that counts successful execve()s 
 per new command name and print the table once a second. To run:
 
 ```sh
-make run ARGS=-exec-count
+make run ARGS=exec-count
 ```
 
 Immediately after running, it will print something like:
@@ -146,7 +148,7 @@ Everything the CLI does to the kernel goes through `bpf()` and
 
 ```sh
 make shell
-strace -f -e trace=bpf,perf_event_open bpfscope -exec-count 2>&1 >/dev/null | less -S
+strace -f -e trace=bpf,perf_event_open bpfscope exec-count 2>&1 >/dev/null | less -S
 ```
 
 `-f` follows all threads (Go runs syscalls on several). `2>&1 >/dev/null` keeps
@@ -223,3 +225,73 @@ bpf(BPF_MAP_GET_NEXT_KEY, {map_fd=7, key=…, next_key=…}, 24) = -1 ENOENT (No
 Other things in the raw output you can ignore: `strace: Process N attached`
 lines (new Go runtime threads) and `--- SIGURG ---` (the Go scheduler
 preempting goroutines).
+
+## Exploring the system: `ls`
+
+`exec-count` shows the components from inside one application. `bpfscope ls`
+shows them from the kernel's side: every program, map and link loaded on the
+machine, whoever loaded them, and how they connect.
+
+- A **link** attaches one program to one hook (`ATTACHED TO`).
+- A **program** uses some maps (`MAPS`).
+- A **process** holds file descriptors to some objects (`USED BY`).
+
+Run it from a second terminal while `exec-count` runs:
+
+```sh
+make run ARGS=ls
+```
+
+Our objects (the full list is longer):
+
+```
+PROGRAMS (33)
+ID    TYPE            NAME                     MAPS       RUNS  USED BY
+2543  TracePoint      count_exec               1801       -     link 1059, bpfscope[626329] fd 8
+
+MAPS (16)
+ID    TYPE          NAME           KEY/VALUE/MAX    USED BY
+1801  Hash          exec_counts    16/8/10240       prog 2543, bpfscope[626329] fd 7
+
+LINKS (22)
+ID    TYPE        PROG  ATTACHED TO                      USED BY
+1059  perf_event  2543  tracepoint sched_process_exec    bpfscope[626329] fd 10
+```
+
+This is the whole application as the kernel sees it. Link 1059 ties program
+2543 to the `sched_process_exec` tracepoint, and program 2543 uses map 1801.
+`exec-count` holds all three through fds 7, 8 and 10, the same fds as in the
+strace walkthrough above. Run `ls` again after Ctrl-C and all three are gone.
+
+The rest of the output is eBPF we didn't write: the host's container
+networking and socket monitoring, and a `CGroupDevice` program per running
+container (the runtime uses it to filter device access). That's why the
+program count above is 33, not 32: `exec-count`'s own container adds one too.
+Some maps, such as `netns_cookies`, are used by half a dozen programs.
+
+`USED BY -` means nothing visible from here refers to the object. Either the
+kernel holds it directly, because it was attached without a link (tc, or
+`BPF_PROG_ATTACH` to a cgroup) or is part of a registered struct_ops. Or a
+process outside our PID namespace has it open. `RUNS` is filled in only while
+`sysctl kernel.bpf_stats_enabled=1` (run it in `make shell`).
+
+### How it works
+
+Everything comes from ebpf-go's discovery APIs, plus `/proc` for the fds (see
+`ls.go`):
+
+| What              | How                                                                    |
+|-------------------|------------------------------------------------------------------------|
+| Enumerate objects | `ebpf.ProgramGetNextID`, `ebpf.MapGetNextID`, `link.Iterator`          |
+| ID to fd          | `ebpf.NewProgramFromID`, `ebpf.NewMapFromID`, `link.NewFromID`         |
+| Describe          | `Program.Info()` (incl. `MapIDs()`), `Map.Info()`, `Link.Info()`       |
+| Hook of a link    | `Link.Info()` details: `PerfEvent().Tracepoint()`, `Cgroup()`, `NetNs()`, … |
+| Run counts        | `Program.Stats()`                                                      |
+| Process fds       | `/proc/<pid>/fd/*` links to `anon_inode:bpf-prog`, `bpf-map` or `bpf_link`; `/proc/<pid>/fdinfo/*` has the ID |
+
+IDs are global across the system. With `CAP_SYS_ADMIN`, any process can turn
+an ID into its own fd for that object and read its info, and that's how `ls`
+reads objects it didn't create. It closes each fd right after reading.
+
+The fd scan sees only processes in our PID namespace, which is one reason the
+Makefile runs containers with `--pid=host`.

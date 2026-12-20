@@ -13,29 +13,43 @@ import (
 
 var version = "dev"
 
-func main() {
-	showVersion := flag.Bool("version", false, "print version and exit")
-	execCount := flag.Bool("exec-count", false, "count successful exec()s per command name, printing totals every second")
-	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "Usage: bpfscope [flags]\n\n")
-		flag.PrintDefaults()
-	}
-	flag.Parse()
+const usage = `Usage: bpfscope <command>
 
-	switch {
-	case *showVersion:
-		fmt.Println("bpfscope", version)
-	case *execCount:
+Commands:
+  exec-count  count successful exec()s per command name, printing totals every second
+  ls          list the BPF programs, maps and links in the kernel and how they connect
+  version     print version and exit
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	cmd, args := os.Args[1], os.Args[2:]
+
+	var err error
+	switch cmd {
+	case "exec-count":
+		flag.NewFlagSet(cmd, flag.ExitOnError).Parse(args)
 		// Ctrl-C / docker stop cancel ctx; deferred Close calls then detach
 		// the program and free the map.
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		if err := runExecCount(ctx); err != nil {
-			fmt.Fprintln(os.Stderr, "bpfscope:", err)
-			os.Exit(1)
-		}
+		err = runExecCount(ctx)
+	case "ls":
+		flag.NewFlagSet(cmd, flag.ExitOnError).Parse(args)
+		err = runLs(os.Stdout)
+	case "version", "-version", "--version":
+		fmt.Println("bpfscope", version)
+	case "help", "-h", "-help", "--help":
+		fmt.Print(usage)
 	default:
-		flag.Usage()
+		fmt.Fprintf(os.Stderr, "bpfscope: unknown command %q\n\n%s", cmd, usage)
 		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "bpfscope:", err)
+		os.Exit(1)
 	}
 }

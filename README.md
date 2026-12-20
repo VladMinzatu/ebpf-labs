@@ -87,7 +87,7 @@ Each app has the same `make` targets:
 | `make generate`   | Regenerate the bpf2go files (also run by `make build`)          |
 | `make vmlinux`    | Dump the Docker host kernel's types to `bpf/vmlinux/<arch>/`    |
 | `make shell`      | Toolbox shell with the app plus `bpftool` and `bpftrace`        |
-| `make exec`       | Shell inside the running `make run` container                   |
+| `make exec`       | Shell inside the most recent `make run` container               |
 | `make host-shell` | Root shell in the Docker host (the Linux VM)                    |
 
 `make run` starts the container with `--privileged` (eBPF needs `CAP_BPF`,

@@ -2,7 +2,6 @@ IMAGE   ?= bpfscope:dev
 TOOLBOX ?= bpfscope-toolbox:dev
 TOOLS   ?= bpfscope-tools:dev
 TOOLCHAIN ?= bpfscope-toolchain:dev
-NAME    ?= bpfscope
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 ARGS    ?=
 
@@ -56,15 +55,17 @@ toolbox:
 
 ## run: run the CLI (pass flags via ARGS="...")
 run: build
-	docker run --rm $(TTY) --name $(NAME) $(BPF_FLAGS) $(IMAGE) $(ARGS)
+	docker run --rm $(TTY) $(BPF_FLAGS) $(IMAGE) $(ARGS)
 
 ## shell: interactive shell with the CLI and BPF tools, same privileges as `run`
 shell: toolbox
 	docker run --rm -it --hostname bpfscope-toolbox $(BPF_FLAGS) $(TOOLBOX)
 
-## exec: open a shell inside the container started by `make run`
+## exec: open a shell inside the most recent container started by `make run`
+# Containers aren't named, so several `make run`s (e.g. exec-count and ls) can
+# run side by side.
 exec:
-	docker exec -it $(NAME) bash
+	docker exec -it $$(docker ps -lq --filter ancestor=$(IMAGE)) bash
 
 ## host-shell: root shell in the Docker host's namespaces (the Linux VM itself)
 host-shell:
